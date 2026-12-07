@@ -20,6 +20,8 @@ namespace Ogs.Telemetry.Monitor;
 /// <item><c>motion-rate</c>: achieved motion rate (on frame timestamps) is more than 10 % from the declared <c>motionRateHz</c>.</item>
 /// <item><c>event-id-order</c>: a new event id below one already seen (ids are session-monotonic).</item>
 /// <item><c>event-intensity</c>: intensity outside 0..1 (C-3).</item>
+/// <item><c>non-finite</c>: NaN or infinity anywhere in a frame (C-9).</item>
+/// <item><c>force-every-frame</c>: a <c>haptics.*</c> or <c>ffb.*</c> channel (not <c>travel</c>) left out of a tick.</item>
 /// <item><c>motion-before-discovery</c> (info): nothing to interpret motion against yet.</item>
 /// <item><c>out-of-range</c> (info): a value outside its declared operating range.</item>
 /// </list>

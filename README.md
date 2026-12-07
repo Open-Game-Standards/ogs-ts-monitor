@@ -40,6 +40,8 @@ build it, or to confirm a loader mod is working before you strap in.
 - **Time history:** auto-scaled strips of roll, pitch, yaw rate, surge, sway,
   heave and height, so a car's 2° of roll is as readable as an aircraft's 60°.
 - **Channels:** every declared channel with its live value, unit and range.
+- **Pause and control:** the selected object shows when its sender reports
+  `session.paused` or says the player isn't in control (`session.inControl`).
 - **Stream, events and conformance:** a throttled frame log, deduplicated
   events with their replay counts, and conformance findings.
 
@@ -62,6 +64,8 @@ rather than flooding the list.
 | `undeclared-object`, `undeclared-channel` | warning | motion only refers to what discovery declared |
 | `event-id-order` | warning | new event ids never go backwards (session-monotonic) |
 | `event-intensity` | warning | event intensity is within 0..1 (C-3) |
+| `non-finite` | warning | no number on the wire is NaN or infinity (C-9) |
+| `force-every-frame` | warning | `haptics.*` and `ffb.*` channels (except `travel`) ride every motion tick; a split tick is judged only when every part arrived |
 | `datagram-budget` | warning | every datagram is at most 1,400 bytes (implementation-udp.md, Datagram budget) |
 | `channel-type` | warning | a channel's values use the variant its descriptor declares |
 | `generation-not-bumped` | warning | descriptors change only under a new discovery generation |

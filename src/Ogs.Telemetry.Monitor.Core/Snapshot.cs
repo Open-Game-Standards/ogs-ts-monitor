@@ -56,7 +56,9 @@ public sealed record ObjectView(
     DynamicsView? Dynamics,
     Vector3 EffectiveGravity,
     bool LocalGravity,
-    IReadOnlyList<ChannelView> Channels);
+    IReadOnlyList<ChannelView> Channels,
+    bool Paused = false,
+    bool NotInControl = false);
 
 /// <summary>Pose in the OGS-TS world frame (left-handed: X right, Y up,
 /// Z forward); angles in degrees (yaw right +, pitch nose-up +, roll

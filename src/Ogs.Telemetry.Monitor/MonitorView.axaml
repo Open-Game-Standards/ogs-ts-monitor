@@ -163,6 +163,8 @@
             <StackPanel>
               <TextBlock Text="{Binding ObjectTitle}" FontSize="16" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
               <TextBlock Text="{Binding ObjectInfo}" Classes="muted" FontSize="12" TextWrapping="Wrap"/>
+              <TextBlock Text="{Binding StateText}" Classes="warn" FontSize="12" FontWeight="SemiBold"
+                         IsVisible="{Binding HasState}"/>
             </StackPanel>
             <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Top">
               <ToggleButton Content="World" IsChecked="{Binding IsWorldMode}"

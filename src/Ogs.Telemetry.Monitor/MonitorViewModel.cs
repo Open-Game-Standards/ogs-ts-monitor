@@ -93,6 +93,14 @@ public sealed class MonitorViewModel : Observable
     public string PositionText { get => _positionText; private set => Set(ref _positionText, value); }
     public string RateText { get => _rateText; private set => Set(ref _rateText, value); }
 
+    string _stateText = "";
+    public string StateText
+    {
+        get => _stateText;
+        private set { Set(ref _stateText, value); Raise(nameof(HasState)); }
+    }
+    public bool HasState => StateText.Length > 0;
+
     string _dynamicsSource = "no dynamics";
     public string DynamicsSource { get => _dynamicsSource; private set => Set(ref _dynamicsSource, value); }
 
@@ -336,6 +344,7 @@ public sealed class MonitorViewModel : Observable
         {
             ObjectTitle = "";
             ObjectInfo = "";
+            StateText = "";
             PoseLive = false;
             YawText = PitchText = RollText = PositionText = RateText = "—";
             DynamicsSource = "no dynamics";
@@ -364,6 +373,11 @@ public sealed class MonitorViewModel : Observable
             o.Location,
             o.DrivePointCount > 0 ? $"{o.DrivePointCount} drive points" : "",
             o.Timestamp is double t ? string.Create(CultureInfo.InvariantCulture, $"t {t:0.00} s") : "",
+        }.Where(x => x.Length > 0));
+        StateText = string.Join(" · ", new[]
+        {
+            o.Paused ? "PAUSED" : "",
+            o.NotInControl ? "NOT IN CONTROL" : "",
         }.Where(x => x.Length > 0));
         RateText = o.MotionRateHz > 0
             ? string.Create(CultureInfo.InvariantCulture, $"{o.MotionRateHz:0} Hz")

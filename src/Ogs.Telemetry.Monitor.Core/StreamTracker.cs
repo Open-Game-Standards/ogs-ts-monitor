@@ -314,6 +314,10 @@ public sealed class StreamTracker
             session.Gravity = Ogs.Telemetry.Gravity.Session(env);
 
             string who = session.Who;
+            if (NonFinite.InEnvironment(d)) WarnNonFinite(who, "environment value", now);
+            foreach (var o in d.Objects)
+                foreach (var field in NonFinite.In(o))
+                    WarnNonFinite(who, $"'{o.Name}' {field}", now);
             bool paged = d.PageCount > 1;
             int page = paged ? d.Page : 0;
             if (paged && d.Page >= d.PageCount)
@@ -436,6 +440,7 @@ public sealed class StreamTracker
                 return;
             }
 
+            if (!double.IsFinite(m.Timestamp)) WarnNonFinite(session.Who, "motion timestamp", now);
             if (m.Part == 0) CheckMotionRate(session, m.Timestamp, now);
 
             // Primary first: if the frame carries a declared primary object it
@@ -473,12 +478,16 @@ public sealed class StreamTracker
                         ApplyText(obj, tv, now, $"'{name}' motion", holdIfUnknown: !session.Complete);
                 }
 
+                if (current && session.Complete) session.CurrentTick.Carry(m.Timestamp, obj, mo.Channels);
+
                 // pose, dynamics and rate ride the first part listing the object
                 // in a tick; a later part carries channel values only
                 if (parted && obj.PoseTick == m.Timestamp) continue;
                 obj.PoseTick = m.Timestamp;
                 obj.RecordArrival(now);
                 obj.Timestamp = m.Timestamp;
+                foreach (var field in NonFinite.In(mo))
+                    WarnNonFinite(session.Who, $"'{name}' {field}", now);
 
                 var q = mo.Orientation;
                 var rot = new Quaternion(q.X, q.Y, q.Z, q.W);
@@ -504,8 +513,9 @@ public sealed class StreamTracker
                 };
 
                 double at = Uptime(now);
-                obj.History.Enqueue(new MotionSample(at, obj.Pose.Position, rot, yaw, pitch, roll,
-                    obj.Dynamics?.SpecificForce, obj.Dynamics?.AngularVelocity));
+                if (Finite(obj.Pose.Position) && float.IsFinite(norm))
+                    obj.History.Enqueue(new MotionSample(at, obj.Pose.Position, rot, yaw, pitch, roll,
+                        FiniteOrNull(obj.Dynamics?.SpecificForce), FiniteOrNull(obj.Dynamics?.AngularVelocity)));
                 while (obj.History.Count > 0 && obj.History.Peek().At < at - HistoryWindow.TotalSeconds)
                     obj.History.Dequeue();
 
@@ -515,6 +525,8 @@ public sealed class StreamTracker
                     Log(now, LogKind.Motion, MotionLine(m.Timestamp, obj));
                 }
             }
+            if (m.Generation == session.Generation && session.CurrentTick.Complete(m.Timestamp, m.Part, m.PartCount))
+                CheckForceChannels(session, now);
         }
     }
 
@@ -541,6 +553,8 @@ public sealed class StreamTracker
                 _maxEventId[src] = _maxEventId.TryGetValue(src, out var m2) ? Math.Max(m2, ev.Id) : ev.Id;
                 if (ev.Intensity < 0f || ev.Intensity > 1f || float.IsNaN(ev.Intensity))
                     _findings.Warn("event-intensity", $"event '{ev.Name}' intensity {F(ev.Intensity)} is outside 0..1", now);
+
+                if (NonFinite.In(ev)) WarnNonFinite(Who(src), $"value in event '{ev.Name}'", now);
 
                 Vector3? dir = ev.which == Event.WHICH.Direction ? V(ev.Direction) : null;
                 var state = new EventState(src, ev.Id, ev.Name ?? "", ev.Intensity, ev.Duration, dir,
@@ -652,6 +666,7 @@ public sealed class StreamTracker
         switch (v.which)
         {
             case ChannelValue.WHICH.Number:
+                if (!float.IsFinite(v.Number)) WarnNonFinite(where, ch.Name, now);
                 ch.Number = v.Number;
                 ch.Display = v.Number.ToString("0.###", CultureInfo.InvariantCulture);
                 ch.OutOfRange = (ch.Min is double lo && v.Number < lo) || (ch.Max is double hi && v.Number > hi);
@@ -666,6 +681,25 @@ public sealed class StreamTracker
                 break;
         }
     }
+
+    void WarnNonFinite(string who, string field, long now) =>
+        _findings.Warn("non-finite", $"{who} sends NaN or infinity: {field}", now);
+
+    void CheckForceChannels(Session session, long now)
+    {
+        foreach (var (obj, carried) in session.CurrentTick.Carried)
+            foreach (var ch in obj.Channels.Values)
+                if (IsForceOrVibration(ch.Name) && ch.Type != ChannelType.text && !carried.Contains(ch.Id))
+                    _findings.Warn("force-every-frame",
+                        $"{session.Who} leaves '{obj.Name}' {ch.Name} out of motion frames; force and vibration ride every frame", now);
+    }
+
+    static bool IsForceOrVibration(string name) =>
+        name.StartsWith("haptics.", StringComparison.Ordinal) ||
+        name.StartsWith("ffb.", StringComparison.Ordinal) && !name.EndsWith(".travel", StringComparison.Ordinal);
+
+    static bool Finite(Vector3 v) => float.IsFinite(v.X) && float.IsFinite(v.Y) && float.IsFinite(v.Z);
+    static Vector3? FiniteOrNull(Vector3? v) => v is Vector3 x && Finite(x) ? x : null;
 
     void ApplyText(ObjectState obj, TextValue.READER t, long now, string where, bool holdIfUnknown = false)
     {
@@ -768,6 +802,8 @@ public sealed class StreamTracker
 
         /// <summary>Delay variation over the window (ms above its lowest delay)
         /// and the median apparent delay; null until 2 s and 10 ticks are in.</summary>
+        public readonly Tick CurrentTick = new();
+
         public (double P50Ms, double P95Ms, double MaxMs, double ApparentMs)? DelaySummary()
         {
             if (Delay.Count < 10 || Delay.Last!.Value.Arrival - Delay.First!.Value.Arrival < 2.0) return null;
@@ -815,6 +851,35 @@ public sealed class StreamTracker
             PageSignatures.Clear();
             PageBytes.Clear();
             foreach (var o in Objects.Values) o.StartGeneration();
+        }
+    }
+
+    sealed class Tick
+    {
+        double _timestamp = double.NaN;
+        readonly HashSet<int> _parts = new();
+        public readonly Dictionary<ObjectState, HashSet<ushort>> Carried = new();
+
+        void StartAt(double timestamp)
+        {
+            if (timestamp == _timestamp) return;
+            _timestamp = timestamp;
+            _parts.Clear();
+            Carried.Clear();
+        }
+
+        public void Carry(double timestamp, ObjectState obj, IReadOnlyList<ChannelValue.READER> values)
+        {
+            StartAt(timestamp);
+            if (!Carried.TryGetValue(obj, out var ids)) Carried[obj] = ids = new();
+            foreach (var v in values) ids.Add(v.Id);
+        }
+
+        public bool Complete(double timestamp, int part, int partCount)
+        {
+            if (partCount <= 1) return timestamp == _timestamp;
+            StartAt(timestamp);
+            return _parts.Add(part) && _parts.Count == partCount;
         }
     }
 
@@ -894,6 +959,9 @@ public sealed class StreamTracker
                 Channels.Remove(stale);
         }
 
+        bool Reads(string channel, string value) =>
+            Channels.Values.Any(c => c.Name == channel && c.Display == value);
+
         public ObjectView View(Session s, long now, Func<long, double> seconds)
         {
             double rate = 0, age = double.PositiveInfinity;
@@ -915,7 +983,9 @@ public sealed class StreamTracker
                 Channels.Values.OrderBy(c => c.Id).Select(c => new ChannelView(
                     c.Id, c.Name, c.Unit, c.Min, c.Max, c.Description, c.Display, c.Number,
                     c.OutOfRange, c.Updated is long u ? seconds(now - u) : null,
-                    c.Type == ChannelType.unspecified ? "" : c.Type.ToString())).ToList());
+                    c.Type == ChannelType.unspecified ? "" : c.Type.ToString())).ToList(),
+                Paused: Reads("session.paused", "true"),
+                NotInControl: Reads("session.inControl", "false"));
         }
     }
 
